@@ -26,6 +26,9 @@ export async function deliverExecutionStatuses(
     // Match terminalization's native-first association, but expose only an
     // existing same-company canonical task ID. Compare text so malformed
     // context values cannot cause a UUID cast error or escape onto the wire.
+    // The text comparison depends on issues_company_id_text_idx (migration
+    // 0307); without it each pending run re-detoasts its context_snapshot once
+    // per issue in the company.
     .leftJoin(
       issues,
       and(

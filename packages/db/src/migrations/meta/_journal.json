@@ -2136,6 +2136,13 @@
       "when": 1792560721454,
       "tag": "0306_instance_admin_provenance",
       "breakpoints": true
+    },
+    {
+      "idx": 307,
+      "version": "7",
+      "when": 1796826216429,
+      "tag": "0307_heartbeat_detoast_indexes",
+      "breakpoints": true
     }
   ]
 }

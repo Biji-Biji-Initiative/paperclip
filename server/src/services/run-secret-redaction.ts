@@ -79,6 +79,10 @@ export function createRunSecretRedactionRegistry(db: Db) {
   }
 
   async function valuesForIssue(companyId: string, issueId: string) {
+    // Each OR arm needs its own expression index so the planner can BitmapOr:
+    // heartbeat_runs_company_ctx_issue_created_idx (0209) and
+    // heartbeat_runs_company_ctx_paperclip_issue_idx (0307). If either is
+    // missing it seq-scans and detoasts every run's context_snapshot.
     const rows = await db.select({ contextSnapshot: registrySnapshot })
       .from(heartbeatRuns)
       .where(and(

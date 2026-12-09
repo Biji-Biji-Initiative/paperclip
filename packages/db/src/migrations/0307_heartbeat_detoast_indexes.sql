@@ -1,0 +1,4 @@
+-- run-secret-redaction valuesForIssue ORs context_snapshot ->> 'issueId' (0209) with -> 'paperclipIssue' ->> 'id'; index the second arm so the planner can BitmapOr instead of seq-scanning and detoasting every run snapshot. IF NOT EXISTS: production created both indexes live with CREATE INDEX CONCURRENTLY under these names.
+CREATE INDEX IF NOT EXISTS "heartbeat_runs_company_ctx_paperclip_issue_idx" ON "heartbeat_runs" USING btree ("company_id", (("context_snapshot" -> 'paperclipIssue') ->> 'id'));--> statement-breakpoint
+-- execution-status-delivery left-joins issues on issues.id::text = coalesce(native_issue_id::text, context issueId); index the text form so the join probes by index instead of filtering every company issue per run.
+CREATE INDEX IF NOT EXISTS "issues_company_id_text_idx" ON "issues" USING btree ("company_id", (("id")::text));

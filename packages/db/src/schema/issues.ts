@@ -103,6 +103,10 @@ export const issues = pgTable(
       and ${table.status} not in ('done', 'cancelled')
     )`),
     companyIdUq: unique("issues_company_id_uq").on(table.companyId, table.id),
+    // execution-status-delivery joins runs to issues on issues.id::text so
+    // malformed context ids cannot raise a uuid cast error; this lets that join
+    // probe by index instead of re-detoasting each run once per company issue.
+    companyIdTextIdx: index("issues_company_id_text_idx").on(table.companyId, sql`(${table.id}::text)`),
     companyStatusIdx: index("issues_company_status_idx").on(table.companyId, table.status),
     companyHarnessKindIdx: index("issues_company_harness_kind_idx").on(table.companyId, table.harnessKind),
     assigneeStatusIdx: index("issues_company_assignee_status_idx").on(
