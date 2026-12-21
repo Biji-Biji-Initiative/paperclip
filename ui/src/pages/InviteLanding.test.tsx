@@ -13,6 +13,9 @@ const acceptInviteMock = vi.hoisted(() => vi.fn());
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const getProvidersMock = vi.hoisted(() => vi.fn());
+const signInAuthentikMock = vi.hoisted(() => vi.fn());
+const navigateTopLevelMock = vi.hoisted(() => vi.fn());
 const healthGetMock = vi.hoisted(() => vi.fn());
 const listCompaniesMock = vi.hoisted(() => vi.fn());
 const setSelectedCompanyIdMock = vi.hoisted(() => vi.fn());
@@ -29,7 +32,13 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    getProviders: () => getProvidersMock(),
+    signInAuthentik: (callbackURL: string) => signInAuthentikMock(callbackURL),
   },
+}));
+
+vi.mock("@/lib/browserNavigation", () => ({
+  navigateTopLevel: (url: string) => navigateTopLevelMock(url),
 }));
 
 vi.mock("../api/health", () => ({
@@ -120,6 +129,8 @@ describe("InviteLandingPage", () => {
     getSessionMock.mockResolvedValue(null);
     signInEmailMock.mockResolvedValue(undefined);
     signUpEmailMock.mockResolvedValue(undefined);
+    getProvidersMock.mockResolvedValue({ providers: [], passwordSignInEnabled: true });
+    signInAuthentikMock.mockResolvedValue("https://authentik.fixture/authorize");
     setSelectedCompanyIdMock.mockReset();
   });
 
@@ -255,6 +266,107 @@ describe("InviteLandingPage", () => {
 
     await act(async () => {
       root.unmount();
+    });
+  });
+
+  describe("sign-in methods", () => {
+    async function renderInvite() {
+      const root = createRoot(container);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={["/invite/pcp_invite_test"]}>
+            <QueryClientProvider client={queryClient}>
+              <Routes>
+                <Route path="/invite/:token" element={<InviteLandingPage />} />
+              </Routes>
+            </QueryClientProvider>
+          </MemoryRouter>,
+        );
+      });
+      await flushReact();
+      await flushReact();
+      await flushReact();
+      return root;
+    }
+
+    const staffButton = () =>
+      Array.from(container.querySelectorAll("button")).find((button) =>
+        button.textContent?.includes("Continue with Staff SSO"),
+      );
+
+    it("offers only staff SSO when password sign-in is off, and returns to the invite", async () => {
+      getProvidersMock.mockResolvedValue({
+        providers: [{ id: "authentik", name: "Staff SSO" }],
+        passwordSignInEnabled: false,
+      });
+      const root = await renderInvite();
+
+      expect(staffButton()).toBeTruthy();
+      expect(container.querySelector('[data-testid="invite-inline-auth"]')).toBeNull();
+      expect(container.textContent).not.toContain("Create account");
+      expect(container.textContent).not.toContain("Create your Paperclip account first");
+
+      await act(async () => {
+        staffButton()!.click();
+      });
+      await vi.waitFor(() =>
+        expect(navigateTopLevelMock).toHaveBeenCalledWith("https://authentik.fixture/authorize"),
+      );
+      expect(signInAuthentikMock).toHaveBeenCalledWith("/invite/pcp_invite_test");
+
+      await act(async () => root.unmount());
+    });
+
+    it("offers both methods when both are on", async () => {
+      getProvidersMock.mockResolvedValue({
+        providers: [{ id: "authentik", name: "Staff SSO" }],
+        passwordSignInEnabled: true,
+      });
+      const root = await renderInvite();
+
+      expect(staffButton()).toBeTruthy();
+      expect(container.querySelector('[data-testid="invite-inline-auth"]')).not.toBeNull();
+
+      await act(async () => root.unmount());
+    });
+
+    it("shows no staff button when no provider is configured", async () => {
+      const root = await renderInvite();
+
+      expect(staffButton()).toBeUndefined();
+      expect(container.querySelector('[data-testid="invite-inline-auth"]')).not.toBeNull();
+
+      await act(async () => root.unmount());
+    });
+
+    it("reports a failed sign-in check instead of guessing a method", async () => {
+      getProvidersMock.mockRejectedValue(new Error("Unable to check staff sign-in"));
+      const root = await renderInvite();
+
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Unable to check sign-in");
+      expect(container.querySelector('[data-testid="invite-inline-auth"]')).toBeNull();
+
+      await act(async () => root.unmount());
+    });
+
+    it("shows an error when staff sign-in cannot start", async () => {
+      getProvidersMock.mockResolvedValue({
+        providers: [{ id: "authentik", name: "Staff SSO" }],
+        passwordSignInEnabled: false,
+      });
+      signInAuthentikMock.mockRejectedValue(new Error("Staff sign-in did not return a secure authorization URL"));
+      const root = await renderInvite();
+
+      await act(async () => {
+        staffButton()!.click();
+      });
+      await vi.waitFor(() =>
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain("Staff sign-in did not return"),
+      );
+      expect(navigateTopLevelMock).not.toHaveBeenCalled();
+
+      await act(async () => root.unmount());
     });
   });
 

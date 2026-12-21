@@ -5,6 +5,7 @@ import type { AgentAdapterType, JoinRequest } from "@paperclipai/shared";
 import { Button } from "@/components/ui/button";
 import { CompanyPatternIcon } from "@/components/CompanyPatternIcon";
 import { useCompany } from "@/context/CompanyContext";
+import { navigateTopLevel } from "@/lib/browserNavigation";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { accessApi } from "../api/access";
 import { authApi } from "../api/auth";
@@ -309,6 +310,17 @@ export function InviteLandingPage() {
     !sessionQuery.data &&
     invite?.allowedJoinTypes !== "agent";
   const showsAgentForm = invite?.inviteType !== "bootstrap_ceo" && invite?.allowedJoinTypes === "agent";
+  // Offer only the sign-in methods this instance accepts, as the /auth page
+  // does. An SSO-only instance rejects every password request, so the inline
+  // password form is a dead end there.
+  const providersQuery = useQuery({
+    queryKey: ["auth", "providers"],
+    queryFn: authApi.getProviders,
+    retry: false,
+    enabled: Boolean(requiresHumanAccount && !healthQuery.data?.cloud),
+  });
+  const offersStaffSignIn = Boolean(providersQuery.data?.providers.length);
+  const offersPasswordSignIn = providersQuery.data?.passwordSignInEnabled ?? true;
   const shouldAutoAcceptHumanInvite =
     Boolean(sessionQuery.data) &&
     !showsAgentForm &&
@@ -425,6 +437,12 @@ export function InviteLandingPage() {
       }
       setAuthFeedback(nextFeedback);
     },
+  });
+
+  const staffSignIn = useMutation({
+    mutationFn: () => authApi.signInAuthentik(`/invite/${encodeURIComponent(token)}`),
+    onMutate: () => rememberPendingInviteToken(token),
+    onSuccess: (url) => navigateTopLevel(url),
   });
 
   const joinButtonLabel = useMemo(() => {
@@ -573,7 +591,9 @@ export function InviteLandingPage() {
                   {showsAgentForm
                     ? "Review the invite details, then submit the agent information below to start the join request."
                     : requiresHumanAccount
-                      ? "Create your Paperclip account first. If you already have one, switch to sign in and continue the invite with the same email."
+                      ? offersPasswordSignIn
+                        ? "Create your Paperclip account first. If you already have one, switch to sign in and continue the invite with the same email."
+                        : "Sign in with your staff account first. The invite continues after that."
                       : "Your account is ready. Review the invite details, then accept it to continue."}
                 </p>
               </div>
@@ -663,155 +683,187 @@ export function InviteLandingPage() {
                   {acceptMutation.isPending ? "Working..." : joinButtonLabel}
                 </Button>
               </div>
+            ) : requiresHumanAccount && providersQuery.isLoading ? (
+              <p className="text-sm text-zinc-400">Checking sign-in options...</p>
+            ) : requiresHumanAccount && providersQuery.error ? (
+              <p role="alert" className="text-sm text-red-400">
+                Unable to check sign-in. Refresh and try again.
+              </p>
             ) : requiresHumanAccount ? (
               <div className="space-y-5">
-                <div>
-                  <h2 className="text-lg font-semibold">
-                    {authMode === "sign_up" ? "Create your account" : "Sign in to continue"}
-                  </h2>
-                  <p className="mt-1 text-sm text-zinc-400">
-                    {authMode === "sign_up"
-                      ? `Start with a Paperclip account. After that, you'll come right back here to accept the invite for ${companyDisplayName}.`
-                      : "Use the Paperclip account that already matches this invite. If you do not have one yet, switch back to create account."}
-                  </p>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className={`${modeButtonBaseClassName} ${
-                      authMode === "sign_up"
-                        ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                        : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
-                    }`}
-                    onClick={() => {
-                      setAuthFeedback(null);
-                      setAuthMode("sign_up");
-                    }}
-                  >
-                    Create account
-                  </button>
-                  <button
-                    type="button"
-                    className={`${modeButtonBaseClassName} ${
-                      authMode === "sign_in"
-                        ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                        : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
-                    }`}
-                    onClick={() => {
-                      setAuthFeedback(null);
-                      setAuthMode("sign_in");
-                    }}
-                  >
-                    I already have an account
-                  </button>
-                </div>
-
-                <form
-                  className="space-y-4"
-                  method="post"
-                  action={authMode === "sign_up" ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email"}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (authMutation.isPending) return;
-                    if (!authCanSubmit) {
-                      setAuthFeedback({ tone: "error", message: "Please fill in all required fields." });
-                      return;
-                    }
-                    authMutation.mutate();
-                  }}
-                  data-testid="invite-inline-auth"
-                >
-                  {authMode === "sign_up" ? (
-                    <label className="block text-sm" htmlFor="invite-name">
-                      <span className="mb-1 block text-zinc-400">Name</span>
-                      <input
-                        id="invite-name"
-                        name="name"
-                        className={fieldClassName}
-                        value={name}
-                        onChange={(event) => {
-                          setName(event.target.value);
-                          setAuthFeedback(null);
-                        }}
-                        autoComplete="name"
-                        required
-                        aria-required="true"
-                        aria-invalid={authFeedback?.tone === "error" ? true : undefined}
-                        aria-describedby={authFeedback ? authErrorId : undefined}
-                        autoFocus
-                      />
-                    </label>
-                  ) : null}
-                  <label className="block text-sm" htmlFor="invite-email">
-                    <span className="mb-1 block text-zinc-400">Email</span>
-                    <input
-                      id="invite-email"
-                      name="email"
-                      type="email"
-                      className={fieldClassName}
-                      value={email}
-                      onChange={(event) => {
-                        setEmail(event.target.value);
-                        setAuthFeedback(null);
-                      }}
-                      autoComplete="username"
-                      required
-                      aria-required="true"
-                      aria-invalid={authFeedback?.tone === "error" ? true : undefined}
-                      aria-describedby={authFeedback ? authErrorId : undefined}
-                      autoFocus={authMode === "sign_in"}
-                    />
-                  </label>
-                  <label className="block text-sm" htmlFor="invite-password">
-                    <span className="mb-1 block text-zinc-400">Password</span>
-                    <input
-                      id="invite-password"
-                      name="password"
-                      type="password"
-                      className={fieldClassName}
-                      value={password}
-                      onChange={(event) => {
-                        setPassword(event.target.value);
-                        setAuthFeedback(null);
-                      }}
-                      autoComplete={authMode === "sign_in" ? "current-password" : "new-password"}
-                      required
-                      aria-required="true"
-                      aria-invalid={authFeedback?.tone === "error" ? true : undefined}
-                      aria-describedby={authFeedback ? authErrorId : undefined}
-                    />
-                  </label>
-                  {authFeedback ? (
-                    <p
-                      id={authErrorId}
-                      role="alert"
-                      className={`text-xs ${
-                        authFeedback.tone === "info" ? "text-amber-300" : "text-red-400"
-                      }`}
+                {offersStaffSignIn ? (
+                  <div className="space-y-4" data-testid="invite-staff-sign-in">
+                    <div>
+                      <h2 className="text-lg font-semibold">Staff sign-in</h2>
+                      <p className="mt-1 text-sm text-zinc-400">
+                        {`Use your Biji-Biji or Mereka staff account. After that, you'll come right back here to accept the invite for ${companyDisplayName}.`}
+                      </p>
+                    </div>
+                    <Button
+                      className="w-full rounded-none"
+                      disabled={staffSignIn.isPending}
+                      onClick={() => staffSignIn.mutate()}
                     >
-                      {authFeedback.message}
-                    </p>
-                  ) : null}
-                  <Button
-                    type="submit"
-                    className="w-full rounded-none"
-                    disabled={authMutation.isPending}
-                    aria-disabled={!authCanSubmit || authMutation.isPending}
-                  >
-                    {authMutation.isPending
-                      ? "Working..."
-                      : authMode === "sign_in"
-                        ? "Sign in and continue"
-                        : "Create account and continue"}
-                  </Button>
-                </form>
+                      {staffSignIn.isPending ? "Opening staff sign-in…" : "Continue with Staff SSO"}
+                    </Button>
+                    {staffSignIn.error ? (
+                      <p role="alert" className="text-xs text-red-400">
+                        {staffSignIn.error instanceof Error ? staffSignIn.error.message : "Staff sign-in failed"}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {offersPasswordSignIn ? (
+                  <>
+                    <div>
+                      <h2 className="text-lg font-semibold">
+                        {authMode === "sign_up" ? "Create your account" : "Sign in to continue"}
+                      </h2>
+                      <p className="mt-1 text-sm text-zinc-400">
+                        {authMode === "sign_up"
+                          ? `Start with a Paperclip account. After that, you'll come right back here to accept the invite for ${companyDisplayName}.`
+                          : "Use the Paperclip account that already matches this invite. If you do not have one yet, switch back to create account."}
+                      </p>
+                    </div>
 
-                <p className="text-xs leading-5 text-zinc-500">
-                  {authMode === "sign_up"
-                    ? "Already signed up before? Use the existing-account option instead so the invite lands on the right Paperclip user."
-                    : "No account yet? Switch back to create account so you can accept the invite with a new login."}
-                </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className={`${modeButtonBaseClassName} ${
+                          authMode === "sign_up"
+                            ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                            : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
+                        }`}
+                        onClick={() => {
+                          setAuthFeedback(null);
+                          setAuthMode("sign_up");
+                        }}
+                      >
+                        Create account
+                      </button>
+                      <button
+                        type="button"
+                        className={`${modeButtonBaseClassName} ${
+                          authMode === "sign_in"
+                            ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                            : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
+                        }`}
+                        onClick={() => {
+                          setAuthFeedback(null);
+                          setAuthMode("sign_in");
+                        }}
+                      >
+                        I already have an account
+                      </button>
+                    </div>
+
+                    <form
+                      className="space-y-4"
+                      method="post"
+                      action={authMode === "sign_up" ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email"}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (authMutation.isPending) return;
+                        if (!authCanSubmit) {
+                          setAuthFeedback({ tone: "error", message: "Please fill in all required fields." });
+                          return;
+                        }
+                        authMutation.mutate();
+                      }}
+                      data-testid="invite-inline-auth"
+                    >
+                      {authMode === "sign_up" ? (
+                        <label className="block text-sm" htmlFor="invite-name">
+                          <span className="mb-1 block text-zinc-400">Name</span>
+                          <input
+                            id="invite-name"
+                            name="name"
+                            className={fieldClassName}
+                            value={name}
+                            onChange={(event) => {
+                              setName(event.target.value);
+                              setAuthFeedback(null);
+                            }}
+                            autoComplete="name"
+                            required
+                            aria-required="true"
+                            aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                            aria-describedby={authFeedback ? authErrorId : undefined}
+                            autoFocus
+                          />
+                        </label>
+                      ) : null}
+                      <label className="block text-sm" htmlFor="invite-email">
+                        <span className="mb-1 block text-zinc-400">Email</span>
+                        <input
+                          id="invite-email"
+                          name="email"
+                          type="email"
+                          className={fieldClassName}
+                          value={email}
+                          onChange={(event) => {
+                            setEmail(event.target.value);
+                            setAuthFeedback(null);
+                          }}
+                          autoComplete="username"
+                          required
+                          aria-required="true"
+                          aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                          aria-describedby={authFeedback ? authErrorId : undefined}
+                          autoFocus={authMode === "sign_in"}
+                        />
+                      </label>
+                      <label className="block text-sm" htmlFor="invite-password">
+                        <span className="mb-1 block text-zinc-400">Password</span>
+                        <input
+                          id="invite-password"
+                          name="password"
+                          type="password"
+                          className={fieldClassName}
+                          value={password}
+                          onChange={(event) => {
+                            setPassword(event.target.value);
+                            setAuthFeedback(null);
+                          }}
+                          autoComplete={authMode === "sign_in" ? "current-password" : "new-password"}
+                          required
+                          aria-required="true"
+                          aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                          aria-describedby={authFeedback ? authErrorId : undefined}
+                        />
+                      </label>
+                      {authFeedback ? (
+                        <p
+                          id={authErrorId}
+                          role="alert"
+                          className={`text-xs ${
+                            authFeedback.tone === "info" ? "text-amber-300" : "text-red-400"
+                          }`}
+                        >
+                          {authFeedback.message}
+                        </p>
+                      ) : null}
+                      <Button
+                        type="submit"
+                        className="w-full rounded-none"
+                        disabled={authMutation.isPending}
+                        aria-disabled={!authCanSubmit || authMutation.isPending}
+                      >
+                        {authMutation.isPending
+                          ? "Working..."
+                          : authMode === "sign_in"
+                            ? "Sign in and continue"
+                            : "Create account and continue"}
+                      </Button>
+                    </form>
+
+                    <p className="text-xs leading-5 text-zinc-500">
+                      {authMode === "sign_up"
+                        ? "Already signed up before? Use the existing-account option instead so the invite lands on the right Paperclip user."
+                        : "No account yet? Switch back to create account so you can accept the invite with a new login."}
+                    </p>
+                  </>
+                ) : null}
               </div>
             ) : (
               <div className="space-y-4">
